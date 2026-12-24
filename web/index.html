@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0f0a">
 <title>Говореща програма от Борислав Захариев (1980s Apple II / Правец 82)</title>
 <meta name="description" content="Български синтез на реч от 1980-те — възстановен от оригинална дискета за Apple II / Правец 82 и възпроизвеждан цикъл по цикъл във вашия браузър чрез WebAssembly.">
 <!-- Social sharing: Facebook & LinkedIn read Open Graph, X reads twitter:*.
@@ -45,6 +46,7 @@
 <body data-lang="bg">
 <main class="crt">
   <header>
+    <h1>]&amp;"говореща програма"<span class="cursor">█</span></h1>
     <div class="lang" role="group" aria-label="език / language">
       <button id="lang-bg" class="active" aria-label="български" aria-pressed="true" title="български">
         <svg viewBox="0 0 21 14" width="30" height="20" shape-rendering="crispEdges" aria-hidden="true">
@@ -71,7 +73,6 @@
         </svg>
       </button>
     </div>
-    <h1>]&amp;"говореща програма"<span class="cursor">█</span></h1>
     <p class="subtitle lang-bg">Говореща програма от
     <a href="https://github.com/borislavzahariev"><strong>Борислав Захариев</strong></a> —
     български синтез на реч за Apple&nbsp;II / Правец 82, възстановен от оригинална
@@ -96,10 +97,11 @@
       </label>
       <button id="speak" disabled>зареждане…</button>
     </div>
+    <p id="status" role="status"></p>
 
     <canvas id="wave" width="800" height="96" hidden></canvas>
     <div class="transport" id="transport" hidden>
-      <button id="playpause" aria-label="пусни" aria-pressed="false">►</button>
+      <button id="playpause" aria-label="пусни">►</button>
       <span id="time">0.0&thinsp;s</span>
       <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="позиция в записа">
       <a id="download" class="button" download="govor.wav">⤓ свали .wav</a>
