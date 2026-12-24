@@ -77,6 +77,19 @@ func TestIntonationMarks(t *testing.T) {
 	}
 }
 
+func TestStressedI(t *testing.T) {
+	clicks := func(text string) int {
+		s := NewSynth(44100, 5)
+		s.Speak(text)
+		return len(s.toggles)
+	}
+	for _, text := range []string{"ѝ", "Ѝ", "И"} {
+		if got, want := clicks(text), clicks("и"); got != want {
+			t.Errorf("%q: %d clicks, want %d as for \"и\"", text, got, want)
+		}
+	}
+}
+
 func TestUnknownRunesIgnored(t *testing.T) {
 	s := NewSynth(44100, 5)
 	s.Speak("AZ?!;()xyz")

@@ -17,7 +17,8 @@ The DOS 3.3 catalog (track 17) lists two Applesoft BASIC files:
 `gowor` is a classic hybrid: Applesoft loads it at `$0801`, the single line
 `CALL 2347` jumps into the machine code at `$092B` that rides along after the
 tokenized line. Extracted listings are in `original/*.bas.txt`; a disassembly
-of the code portion is in `gowor-disassembly.txt`.
+of the code portion is in `gowor-disassembly.txt`, made with
+`tools/dis6502.py`.
 
 ## Memory map of `gowor` (loaded at $0801)
 
@@ -36,10 +37,10 @@ of the code portion is in `gowor-disassembly.txt`.
 ## The sound player ($09AD)
 
 The Apple II has a 1-bit speaker: any read/write of `$C030` flips the cone.
-The player walks a byte stream where every value is a *delay count*; after
-each delay it toggles the speaker (`STX $C030`, plus `STX $C020` for the
-cassette out). Speech is therefore stored as the time intervals between
-square-wave edges.
+The player walks a byte stream where every value is a *delay count*: it
+toggles the speaker (`STX $C030`, plus `STX $C020` for the cassette out),
+then waits out the delay. Speech is therefore stored as the time intervals
+between square-wave edges.
 
 Two encodings:
 
@@ -76,6 +77,9 @@ The speed operand at `$09F1` is self-modified from three places:
   **increments** it (lower, slower) — for the *next letter only*, because
 * after every letter the dispatch code reloads the default (`LDX #def`,
   `STX $09F1` at `$08C8`).
+
+The operand is one byte and nothing limits it, so enough marks in a row wrap
+it around; 0 acts as 256.
 
 A space pauses by calling the monitor `WAIT` (`$FCA8`) in a loop at `$0870`
 with arguments `8*speed, 8*speed, 8*speed-1, …, 2`; `WAIT(A)` burns
@@ -126,10 +130,12 @@ The handler hooked at `$03F5` implements, per the built-in `&I` help screen:
 
 ## What the Go port keeps and drops
 
-Kept: the exact waveform data, the segment table, the delay/toggle timing
-model (cycle-accurate, including the WAIT pauses), the repeat counts, speed
-1–9, the `/` `:` intonation marks, the digit/symbol words, and the
-unknown-character behaviour. The square wave is rendered at the effective
+Kept: the exact waveform data, the segment table, the delay/toggle timing,
+the WAIT pauses, the repeat counts, speed 1–9, the `/` `:` intonation marks,
+the digit/symbol words, and the unknown-character behaviour. The timing is
+cycle-exact: `original_test.go` runs the program from the disk image in a
+small 6502 emulator and requires every speaker click to land on the same
+cycle. The square wave is rendered at the effective
 Apple II clock (1.0205 MHz) and passed through a 20 Hz DC-blocking filter in
 place of the physical speaker.
 
