@@ -6,12 +6,21 @@
 //	govorSynth(text string, speed int, rate int) Uint8Array
 //
 // which returns a complete WAV file for the given text, speed 1-9 and
-// sample rate in Hz.
+// sample rate in Hz, or null if the arguments are invalid or the speech would
+// exceed the limits below.
 package main
 
 import (
 	"bytes"
 	"syscall/js"
+)
+
+// The page synthesizes on the browser's main thread and holds the whole WAV in
+// memory, so unbounded input would freeze the tab. Pauses and slow speeds make
+// text length a poor predictor of duration, hence the second limit.
+const (
+	maxTextBytes = 20000 // about 10,000 Cyrillic letters
+	maxSeconds   = 15 * 60
 )
 
 func main() {
@@ -23,6 +32,9 @@ func main() {
 			return js.Null()
 		}
 		text := args[0].String()
+		if len(text) > maxTextBytes {
+			return js.Null()
+		}
 		speed := args[1].Int()
 		rate := args[2].Int()
 		// Clamp to the range real audio hardware uses; an absurd rate would
@@ -32,6 +44,9 @@ func main() {
 		}
 		s := NewSynth(rate, speed)
 		s.Speak(text)
+		if float64(s.cycles)/cpuHz > maxSeconds {
+			return js.Null()
+		}
 		samples := s.Render()
 		var buf bytes.Buffer
 		if err := writeWAV(&buf, rate, samples); err != nil {

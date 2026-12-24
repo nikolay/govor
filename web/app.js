@@ -11,6 +11,7 @@ const transport = document.getElementById("transport");
 const playpause = document.getElementById("playpause");
 const timeEl = document.getElementById("time");
 const seek = document.getElementById("seek");
+const statusEl = document.getElementById("status");
 
 const RATE = 44100;
 let blobURL = null;
@@ -24,20 +25,28 @@ const STR = {
     loading: "зареждане…", speak: "говори", error: "грешка — презареди страницата",
     play: "пусни", pause: "пауза", download: "⤓ свали .wav", seek: "позиция в записа",
     placeholder: "здравей, аз съм правец 82",
+    tooLong: "текстът е твърде дълъг — съкрати го",
   },
   en: {
     loading: "loading…", speak: "speak", error: "error — reload the page",
     play: "play", pause: "pause", download: "⤓ download .wav", seek: "playback position",
     placeholder: "type Bulgarian text, e.g. здравей свят",
+    tooLong: "the text is too long — shorten it",
   },
 };
 let lang = location.hash === "#en" ? "en" : "bg";
 let speakState = "loading"; // loading | ready | error
+let statusKey = null; // STR key of the message shown under the controls
 
 function setSpeakState(state) {
   speakState = state;
   speakBtn.disabled = state !== "ready";
   speakBtn.textContent = STR[lang][state === "ready" ? "speak" : state];
+}
+
+function setStatus(key) {
+  statusKey = key;
+  statusEl.textContent = key ? STR[lang][key] : "";
 }
 
 function applyLang(l, updateHash) {
@@ -56,6 +65,7 @@ function applyLang(l, updateHash) {
   seek.setAttribute("aria-label", STR[l].seek);
   playpause.setAttribute("aria-label", STR[l][player.paused ? "play" : "pause"]);
   setSpeakState(speakState);
+  setStatus(statusKey);
 }
 
 async function loadWasm() {
@@ -79,17 +89,18 @@ function speak() {
     textEl.focus();
     return;
   }
-  let wav = null;
+  let wav;
   try {
     wav = govorSynth(text, parseInt(speedEl.value, 10), RATE);
   } catch (err) {
     // Thrown when the Go runtime has exited; only a reload restarts it.
     console.error(err);
-  }
-  if (!wav) {
     setSpeakState("error");
     return;
   }
+  // For the arguments passed here, null means the speech would be too long.
+  setStatus(wav ? null : "tooLong");
+  if (!wav) return;
 
   if (blobURL) URL.revokeObjectURL(blobURL);
   blobURL = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
@@ -168,7 +179,6 @@ playpause.addEventListener("click", () => {
 player.addEventListener("play", () => {
   playpause.textContent = "❚❚";
   playpause.setAttribute("aria-label", STR[lang].pause);
-  playpause.setAttribute("aria-pressed", "true");
   // Reassigning player.src pauses without firing a pause event, so an old
   // tick loop may still be scheduled; cancel it to keep a single loop.
   cancelAnimationFrame(rafId);
@@ -177,7 +187,6 @@ player.addEventListener("play", () => {
 player.addEventListener("pause", () => {
   playpause.textContent = "►";
   playpause.setAttribute("aria-label", STR[lang].play);
-  playpause.setAttribute("aria-pressed", "false");
   paint();
 });
 player.addEventListener("ended", () => {
