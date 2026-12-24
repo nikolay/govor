@@ -46,6 +46,23 @@ func TestSpeakProducesAudio(t *testing.T) {
 	}
 }
 
+func TestRenderAveragesWithinSamples(t *testing.T) {
+	// A pulse covering the middle half of one sample period cancels out to an
+	// average of 0, where its neighbours are at the resting level of 0.5.
+	const rate, sample = 10000, 2600
+	at := func(position float64) uint64 { // in samples, less the lead-in silence
+		return uint64(position*cpuHz/rate - cpuHz/4)
+	}
+	s := NewSynth(rate, 5)
+	s.toggles = []uint64{at(sample + 0.25), at(sample + 0.75)}
+	s.cycles = uint64(cpuHz)
+	out := s.Render()
+	drop := float64(out[sample-1]) - float64(out[sample])
+	if want := 0.5 * 0.8 * 32767; drop < 0.95*want || drop > 1.05*want {
+		t.Errorf("half-sample pulse lowered the output by %.0f, want about %.0f", drop, want)
+	}
+}
+
 func TestSpeedChangesDuration(t *testing.T) {
 	dur := func(speed int) uint64 {
 		s := NewSynth(44100, speed)

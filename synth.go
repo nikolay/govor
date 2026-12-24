@@ -300,9 +300,13 @@ func (s *Synth) Speak(text string) {
 	}
 }
 
-// Render converts the recorded toggle events into 16-bit PCM samples. The
-// speaker is a two-state device; a first-order high-pass filter removes the
-// DC offset the raw square wave would otherwise carry, which also roughly
+// Render converts the recorded toggle events into 16-bit PCM samples. Each
+// sample is the speaker level averaged over the sample period: clicks can be
+// less than 4 samples apart, and rounding them to whole samples would add
+// audible noise.
+//
+// The speaker is a two-state device; a first-order high-pass filter removes
+// the DC offset the raw square wave would otherwise carry, which also roughly
 // matches how the real speaker cone relaxes during silence.
 func (s *Synth) Render() []int16 {
 	// quarter second of lead-in/lead-out silence
@@ -311,7 +315,6 @@ func (s *Synth) Render() []int16 {
 	n := int(float64(total) / cpuHz * float64(s.SampleRate))
 
 	out := make([]int16, n)
-	level := 0.5
 	cyclesPerSample := cpuHz / float64(s.SampleRate)
 
 	// ~20 Hz DC-blocking high-pass
@@ -319,16 +322,26 @@ func (s *Synth) Render() []int16 {
 	dt := 1.0 / float64(s.SampleRate)
 	alpha := rc / (rc + dt)
 
-	ti := 0
+	toggles := s.toggles
+	level := 0.5
 	prev, hp := level, 0.0
-	for i := 0; i < n; i++ {
-		c := uint64(float64(i) * cyclesPerSample)
-		for ti < len(s.toggles) && s.toggles[ti]+pad <= c {
+	for i := range out {
+		pos, end := float64(i)*cyclesPerSample, float64(i+1)*cyclesPerSample
+		area := 0.0
+		for len(toggles) > 0 {
+			t := float64(toggles[0] + pad)
+			if t >= end {
+				break
+			}
+			area += (t - pos) * level
+			pos = t
 			level = -level
-			ti++
+			toggles = toggles[1:]
 		}
-		hp = alpha * (hp + level - prev)
-		prev = level
+		x := (area + (end-pos)*level) / cyclesPerSample
+
+		hp = alpha * (hp + x - prev)
+		prev = x
 		v := hp * 0.8
 		if v > 1 {
 			v = 1
