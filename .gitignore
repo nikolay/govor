@@ -32,6 +32,9 @@ go.work.sum
 # .vscode/
 *.wav
 
+# Python bytecode from tools/
+__pycache__/
+
 # Built CLI binary
 /govor
 

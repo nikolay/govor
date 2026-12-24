@@ -1,29 +1,37 @@
-name: Deploy govor.app
+name: Test and deploy govor.app
 
+# Pull requests run the same build and checks; only main is deployed.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false # no dependencies to cache
+      - name: Check formatting
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: Vet
+        # wasm.go is only built, and so only vetted, for js/wasm
+        run: go vet ./... && GOOS=js GOARCH=wasm go vet .
       - name: Test
-        run: go vet ./... && go test ./...
+        run: go test ./...
+      - name: Check that data.go matches the disk image
+        run: python3 tools/extract.py original/GOVOR.dsk | gofmt | diff data.go -
       - name: Build WebAssembly module
         run: GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/govor.wasm .
       - name: Copy Go WASM runtime
@@ -43,17 +51,22 @@ jobs:
           # the sed patterns above need updating.
           [ "$(grep -c "?v=$v" web/index.html)" -eq 3 ]
           [ "$(grep -c "?v=$v" web/app.js)" -eq 2 ]
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
         with:
           path: web
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v6
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
