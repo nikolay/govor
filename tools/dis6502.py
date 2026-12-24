@@ -1,4 +1,15 @@
+#!/usr/bin/env python3
+"""Disassemble part of the "gowor" program from original/GOVOR.dsk.
+
+Usage: python3 tools/dis6502.py original/GOVOR.dsk START END  (hex, END excluded)
+
+docs/gowor-disassembly.txt is this output for 0810-092B, 092B-09AD, 09AD-0A1B
+and 0A1B-0AF0, plus the section headings.
+"""
+
 import sys
+
+from extract import load_program
 
 # 6502 opcode table: opcode -> (mnemonic, addressing mode, length)
 M = {}
@@ -60,8 +71,8 @@ def dis(mem, start, end):
     return lines
 
 if __name__ == '__main__':
-    mem = open('gowor.mem','rb').read()
-    start = int(sys.argv[1], 16)
-    end = int(sys.argv[2], 16)
-    for _, l in dis(mem, start, end):
+    if len(sys.argv) != 4:
+        raise SystemExit(__doc__)
+    start, end = (int(arg, 16) for arg in sys.argv[2:])
+    for _, l in dis(load_program(sys.argv[1]), start, end):
         print(l)

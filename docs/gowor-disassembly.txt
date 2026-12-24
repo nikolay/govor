@@ -1,7 +1,7 @@
 ; Disassembly of 'gowor' machine code (loaded at $0801, entry CALL 2347 = $092B)
 ; Generated with tools/dis6502.py
 
-; --- & string parser (/bin/bash810) and per-character dispatch ($0869) ---
+; --- & string parser ($0810) and per-character dispatch ($0869) ---
 0810: A0 00     LDY #$00
 0812: A2 00     LDX #$00
 0814: A1 B8     LDA ($B8,X)

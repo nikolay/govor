@@ -6,10 +6,12 @@ import (
 )
 
 // The synthesizer is a faithful timing model of the 6502 playback routine at
-// $09AD in the original program. That routine reads a stream of delay values
-// and toggles the Apple II speaker ($C030) after each one; the waveform is
-// therefore a square wave whose edge spacing is the data. Two encodings
-// exist:
+// $09AD in the original program. That routine reads a stream of delay values,
+// toggling the Apple II speaker ($C030) before waiting out each one; the
+// waveform is therefore a square wave whose edge spacing is the data.
+// original_test.go checks it click for click against the original code.
+//
+// Two encodings exist:
 //
 //   - byte mode: each data byte is one delay (1-255 units; 0 means a 256-unit
 //     silent gap with no toggle). Used for voiced sounds (vowels, л, м, н...).
@@ -25,7 +27,10 @@ import (
 // BNE = 5*speed+6 CPU cycles. The "speed" immediate operand is self-modified
 // by the program: digit commands set its default (1-9 -> 4-12, default 8) and
 // the in-text characters '/' and ':' decrement/increment it for the next
-// letter only.
+// letter only. It is a single byte: it wraps, and 0 counts as 256.
+//
+// The "+= n" cycle counts below come from the disassembly in docs/. Taken
+// branches cost 3 cycles, or 4 where they cross between $09xx and $0Axx.
 
 const cpuHz = 1020484.0 // effective Apple II / Pravetz 82 CPU clock
 
@@ -38,8 +43,8 @@ type segment struct {
 type Synth struct {
 	SampleRate int
 
-	defaultSpeed int // operand reloaded into the delay loop after every letter
-	speed        int // current delay-loop operand ($09F1)
+	defaultSpeed uint8 // operand reloaded into the delay loop after every letter
+	speed        uint8 // current delay-loop operand ($09F1)
 
 	cycles  uint64   // running CPU cycle count
 	toggles []uint64 // cycle timestamps of speaker toggles
@@ -56,7 +61,7 @@ func NewSynth(sampleRate, speed int) *Synth {
 	}
 	s := &Synth{SampleRate: sampleRate}
 	// The digit command at $082C computes char - $2D: '1'..'9' -> 4..12.
-	s.defaultSpeed = speed + 3
+	s.defaultSpeed = uint8(speed + 3)
 	s.speed = s.defaultSpeed
 	return s
 }
@@ -64,7 +69,11 @@ func NewSynth(sampleRate, speed int) *Synth {
 // unit is the duration in cycles of one delay count (one DEY iteration of the
 // loop at $09F0, including its inner LDX #speed countdown).
 func (s *Synth) unit() uint64 {
-	return uint64(5*s.speed + 6)
+	n := uint64(s.speed)
+	if n == 0 {
+		n = 256
+	}
+	return 5*n + 6
 }
 
 // delay models the delay subroutine for a count n (a stored value of 0 means
@@ -98,9 +107,9 @@ func (s *Synth) top(ptr, end uint16) {
 func (s *Synth) step(ptr uint16) uint16 {
 	ptr++
 	if byte(ptr) == 0 {
-		s.cycles += 15 // INC, BNE not taken, INC hi, BNE
+		s.cycles += 16 // INC, BNE not taken, INC hi, BNE
 	} else {
-		s.cycles += 8 // INC, BNE taken
+		s.cycles += 9 // INC, BNE taken
 	}
 	return ptr
 }
@@ -113,7 +122,7 @@ func (s *Synth) playSegment(seg segment) {
 	}
 
 	nibbleMode := false
-	s.cycles += 21 // entry preamble through the $FF check
+	s.cycles += 18 // entry preamble through the $FF check
 	if soundData[ptr] == 0xFF {
 		nibbleMode = true
 		ptr++
@@ -121,23 +130,25 @@ func (s *Synth) playSegment(seg segment) {
 	} else {
 		s.cycles += 3
 	}
-	repeat := int(soundData[ptr])
+	repeat := soundData[ptr]
 	ptr++
 	s.cycles += 25 // read repeat count, save restart pointer
-	if repeat == 0 {
-		repeat = 256 // DEC wraps; never present in the shipped data
-	}
 
 	body := ptr
+	restarted := false
 	for {
-		for ptr != end {
-			s.top(ptr, end)
+		for ptr = body; ptr != end; {
+			// A restart jumps straight to the byte fetch, past the compare.
+			if !restarted {
+				s.top(ptr, end)
+			}
+			restarted = false
 			v := soundData[ptr]
 			if v == 0 {
 				// LDA, BNE not taken, shift high nibble out, BEQ taken
 				s.cycles += 25
 				s.delay(0) // 256 silent units, no toggle
-				s.cycles += 6
+				s.cycles += 7
 			} else if nibbleMode {
 				s.cycles += 23 // LDA, BNE, STA $1B, AND, 4xLSR, TAY
 				if hi := int(v >> 4); hi != 0 {
@@ -150,10 +161,10 @@ func (s *Synth) playSegment(seg segment) {
 				}
 				s.cycles += 5 + 5 // LDA $1B, BEQ not taken, STY, AND
 				if lo := int(v & 0x0F); lo != 0 {
-					s.cycles += 7 // BNE, TAY, BEQ not taken
+					s.cycles += 8 // BNE, TAY, BEQ not taken
 					s.toggle()
 					s.delay(lo)
-					s.cycles += 6 // LDA $1B (now 0), BEQ taken
+					s.cycles += 7 // LDA $1B (now 0), BEQ taken
 				} else {
 					s.cycles += 2
 				}
@@ -161,50 +172,67 @@ func (s *Synth) playSegment(seg segment) {
 				s.cycles += 12 // LDA, BNE to TAY, BEQ not taken
 				s.toggle()
 				s.delay(int(v))
-				s.cycles += 6 // LDA $1B (0), BEQ taken
+				s.cycles += 7 // LDA $1B (0), BEQ taken
 			}
 			ptr = s.step(ptr)
 		}
-		s.cycles += 17 // end-of-segment compare
-		repeat--
+		s.cycles += 18 // end-of-segment compare
+		repeat--       // DEC; a count of 0 would wrap to 256 plays
 		if repeat == 0 {
 			s.cycles += 14 // DEC, BEQ, RTS
 			return
 		}
 		s.cycles += 22 // DEC, reload pointer, JMP $09DB
-		ptr = body
-		// The restart jumps straight to the byte fetch, so play one byte
-		// without the top-of-loop compare: emulate by rewinding its cost.
-		s.cycles -= 9
+		restarted = true
 	}
 }
 
-// pause models the inter-word pause for ' ': the loop at $0870 calls the
-// monitor WAIT routine ($FCA8) with arguments 8*speed, 8*speed, 8*speed-1,
-// ..., 2. WAIT(a) burns (26 + 27a + 5a^2)/2 cycles.
+// wait returns the cycles burned by a call to the monitor's WAIT routine
+// ($FCA8): (26 + 27a + 5a^2)/2, including the JSR.
+func wait(a uint8) uint64 {
+	if a == 0 {
+		// A wraps to 255 after 255 more inner loops; the borrow that leaves
+		// behind then shortens the next pass by one.
+		return wait(255) + 1281
+	}
+	n := uint64(a)
+	return (26 + 27*n + 5*n*n) / 2
+}
+
+// pause models the inter-word pause for ' ': the loop at $0870 calls WAIT
+// with arguments 8*speed, 8*speed, 8*speed-1, ..., 2.
 func (s *Synth) pause() {
-	wait := func(a int) uint64 {
-		return uint64(26+27*a+5*a*a) / 2
+	a := 8 * s.speed // three ASLs, so the high bits are lost
+	s.cycles += 12   // LDA, 3xASL, TAX
+	for x := a; ; {
+		s.cycles += wait(a) + 7 // JSR $FCA8, TXA, DEX, BNE
+		a = x
+		x--
+		if x == 0 {
+			break
+		}
 	}
-	n := 8 * s.speed
-	s.cycles += 13 + wait(n) // LDA/ASL/TAX preamble plus the first call
-	for a := n; a >= 2; a-- {
-		s.cycles += wait(a) + 13 // JSR/TXA/DEX/BNE around each call
-	}
+	s.cycles += 5 // last BNE not taken, RTS
 }
 
-// playCode speaks a single Pravetz 82 character code, modelling $086C.
+// playCode speaks a single Pravetz 82 character code, modelling $086C. The
+// code is matched against each special character in turn, so the later ones
+// take longer to reach.
 func (s *Synth) playCode(code byte) {
-	switch {
-	case code == 0x20:
+	switch code {
+	case 0x00: // padding in symbolWords
+		s.cycles += 30
+		return
+	case 0x20:
+		s.cycles += 4
 		s.pause()
 		return
-	case code == '/': // raise pitch of the next letter
-		if s.speed > 1 {
-			s.speed--
-		}
+	case '/': // raise pitch of the next letter
+		s.cycles += 21
+		s.speed--
 		return
-	case code == ':': // lower pitch of the next letter
+	case ':': // lower pitch of the next letter
+		s.cycles += 26
 		s.speed++
 		return
 	}
@@ -212,9 +240,25 @@ func (s *Synth) playCode(code byte) {
 	if !ok {
 		return
 	}
-	s.cycles += 80 // dispatch and table-load overhead in $086C-$08C5
+	s.cycles += 127 // compares and table load, $086C-$08C5
 	s.playSegment(seg)
 	s.speed = s.defaultSpeed // LDX #default / STX $09F1 after every letter
+	s.cycles += 12
+}
+
+// playWord speaks the word for a digit or symbol, modelling $089E and $0AAD.
+func (s *Synth) playWord(symbol rune) {
+	s.cycles += 47
+	fetch := uint64(10) // LDA $0AF0,X, JSR $086C
+	if symbol >= ',' {
+		fetch++ // the indexed read crosses into $0Bxx from the third slot on
+	}
+	for _, code := range symbolWords[symbol] {
+		s.cycles += fetch
+		s.playCode(code)
+		s.cycles += 15 // INC, LDX, TXA, AND, BNE
+	}
+	s.cycles += 5 // last BNE not taken, RTS
 }
 
 // letterCodes maps Bulgarian Cyrillic letters to the Pravetz 82 character
@@ -225,6 +269,8 @@ var letterCodes = map[rune]byte{
 	'м': 0x6D, 'н': 0x6E, 'о': 0x6F, 'п': 0x70, 'р': 0x72, 'с': 0x73,
 	'т': 0x74, 'у': 0x75, 'ф': 0x66, 'х': 0x68, 'ц': 0x63, 'ч': 0x5E,
 	'ш': 0x5B, 'щ': 0x5D, 'ъ': 0x79, 'ь': 0x78, 'ю': 0x60, 'я': 0x71,
+
+	'ѝ': 0x69, // stressed и: not in the original set, but common in Bulgarian
 }
 
 // Speak processes a text the way the original handles a quoted string:
@@ -236,35 +282,31 @@ func (s *Synth) Speak(text string) {
 		switch r {
 		case ' ', '\t', '\n', '\r':
 			s.playCode(0x20)
-			continue
-		case '/', ':':
+		case '/', ':', '_':
 			s.playCode(byte(r))
-			continue
-		case '_':
-			s.playCode(0x5F)
-			continue
-		case '=': // the original remaps '=' to the "равно" slot
-			r = '/'
-		case 'ѝ': // stressed и, common in Bulgarian text
-			r = 'и'
-		}
-		if word, ok := symbolWords[r]; ok {
-			for _, c := range word {
-				s.playCode(c)
+		case '=': // the original remaps '=' to the "равно" slot of '/'
+			s.cycles += 10
+			s.playWord('/')
+		default:
+			if _, ok := symbolWords[r]; ok {
+				s.playWord(r)
+			} else if code, ok := letterCodes[unicode.ToLower(r)]; ok {
+				s.playCode(code)
+			} else {
+				continue // ignored, as in the original
 			}
-			continue
 		}
-		lower := unicode.ToLower(r)
-		if code, ok := letterCodes[lower]; ok {
-			s.playCode(code)
-		}
-		// Anything else: ignored, as in the original.
+		s.cycles += 41 // the character loop, $0855-$0869
 	}
 }
 
-// Render converts the recorded toggle events into 16-bit PCM samples. The
-// speaker is a two-state device; a first-order high-pass filter removes the
-// DC offset the raw square wave would otherwise carry, which also roughly
+// Render converts the recorded toggle events into 16-bit PCM samples. Each
+// sample is the speaker level averaged over the sample period: clicks can be
+// less than 4 samples apart, and rounding them to whole samples would add
+// audible noise.
+//
+// The speaker is a two-state device; a first-order high-pass filter removes
+// the DC offset the raw square wave would otherwise carry, which also roughly
 // matches how the real speaker cone relaxes during silence.
 func (s *Synth) Render() []int16 {
 	// quarter second of lead-in/lead-out silence
@@ -273,7 +315,6 @@ func (s *Synth) Render() []int16 {
 	n := int(float64(total) / cpuHz * float64(s.SampleRate))
 
 	out := make([]int16, n)
-	level := 0.5
 	cyclesPerSample := cpuHz / float64(s.SampleRate)
 
 	// ~20 Hz DC-blocking high-pass
@@ -281,16 +322,26 @@ func (s *Synth) Render() []int16 {
 	dt := 1.0 / float64(s.SampleRate)
 	alpha := rc / (rc + dt)
 
-	ti := 0
+	toggles := s.toggles
+	level := 0.5
 	prev, hp := level, 0.0
-	for i := 0; i < n; i++ {
-		c := uint64(float64(i) * cyclesPerSample)
-		for ti < len(s.toggles) && s.toggles[ti]+pad <= c {
+	for i := range out {
+		pos, end := float64(i)*cyclesPerSample, float64(i+1)*cyclesPerSample
+		area := 0.0
+		for len(toggles) > 0 {
+			t := float64(toggles[0] + pad)
+			if t >= end {
+				break
+			}
+			area += (t - pos) * level
+			pos = t
 			level = -level
-			ti++
+			toggles = toggles[1:]
 		}
-		hp = alpha * (hp + level - prev)
-		prev = level
+		x := (area + (end-pos)*level) / cyclesPerSample
+
+		hp = alpha * (hp + x - prev)
+		prev = x
 		v := hp * 0.8
 		if v > 1 {
 			v = 1

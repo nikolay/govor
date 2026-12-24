@@ -43,7 +43,8 @@ The input handling matches the original program:
 `web/` is a static page that loads the synthesizer compiled to WebAssembly
 (`GOOS=js GOARCH=wasm`, see `wasm.go`) and lets you type text, hear it, and
 download the WAV. `.github/workflows/deploy.yml` builds it and deploys to
-GitHub Pages on every push to `main`.
+GitHub Pages on every push to `main`; pull requests get the same build and
+tests without the deploy.
 
 To run it locally:
 
